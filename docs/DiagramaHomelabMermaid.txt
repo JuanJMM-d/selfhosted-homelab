@@ -1,0 +1,40 @@
+flowchart LR
+    subgraph Cliente["1. Acceso y Conectividad"]
+        Dispositivos["Dispositivos / Cliente<br/>(Navegador · App)"]
+        ZeroTier["ZeroTier<br/>(Red privada · Nativo)"]
+    end
+
+    subgraph AlwaysOn["2. Nodo ARM (24/7)"]
+        AdGuard["AdGuard Home<br/>(Bloqueo + DNS rewrite)"]
+        Caddy["Caddy<br/>(Proxy inverso / HTTPS)"]
+        Apps["Servicios Personales<br/>(Vaultwarden · Vikunja · Homarr)"]
+        EdgeAgent["Portainer Edge Agent"]
+        ProxyARM["Docker Socket Proxy"]
+    end
+
+    subgraph MainWorkstation["3. Estación Principal (Laptop) x86_64"]
+        Portainer["Portainer<br/>(Gestión centralizada)"]
+        WireGuard["WireGuard<br/>(Túnel legacy nube)"]
+        ProxyPC["Docker Socket Proxy"]
+        LabWorkloads["Laboratorio Efímero<br/>(Pruebas locales)"]
+    end
+
+    subgraph Cloud["4. Puente en Nube"]
+        CloudVM["VM en Nube<br/>(Certificados / Contingencia)"]
+    end
+
+    Dispositivos <--> ZeroTier
+    Dispositivos -->|"Consultas DNS"| AdGuard
+    ZeroTier <--> AdGuard
+    AdGuard -->|"Resuelve destino"| Caddy
+    Caddy -->|"Enruta tráfico"| Apps
+
+    Dispositivos -.->|"Contingencia"| CloudVM
+    WireGuard <-->|"Túnel cifrado"| CloudVM
+    WireGuard -.->|"Certificados / Acceso"| Caddy
+
+    Apps -.->|"Estado contenedores"| ProxyARM
+    Apps -.->|"Estado contenedores"| ProxyPC
+
+    Portainer -->|"Gestión y stacks"| EdgeAgent
+    Portainer -->|"Gestión y stacks"| LabWorkloads
