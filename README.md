@@ -8,7 +8,58 @@ El proyecto nació con dos objetivos claros: **aprovechar hardware dedicado de f
 
 ## 1. Automatización de Servidor Bajo Demanda (`minecraft-on-demand`)
 
-![Arquitectura Servidor Minecraft On-Demand](docs/DiagramaMinecraftServerDark.svg)
+```mermaid
+flowchart LR
+    subgraph Externo["1. Usuarios y Discord"]
+        Jugadores["Jugadores<br/>(Cliente Minecraft)"]
+        Dashboard["Discord: Panel Dashboard<br/>(Iniciar · Actualizar · Guía)"]
+        CanalNotif["Discord: Canal de Logs<br/>(Estado backup final)"]
+    end
+
+    subgraph Acceso["2. Control y Red Privada"]
+        ZeroTier["Red ZeroTier (Network ID)<br/>Flow Rules: solo puertos<br/>del server (TCP/UDP + mods)"]
+        Webhook["Webhook de Discord<br/>(Aviso backup final)"]
+        Bot["Bot de Discord<br/>(Interacciones y control)"]
+
+        ZeroTier ~~~ Webhook ~~~ Bot
+    end
+
+    subgraph Principal["3. Nodo Principal x86_64 (Bajo Demanda)"]
+        WOL["WOL → Ping →<br/>Docker activo"]
+        MCServer["Contenedor Docker:<br/>Servidor Minecraft"]
+        Cron15["Cron cada 15 min:<br/>Copia local + rsync/SSH<br/>(Aviso in-game)"]
+        Idle5["5 min sin actividad<br/>(Config. imagen Docker)"]
+        Wait5["Servidor apagado:<br/>Espera 5 min por reinicio"]
+        FinalBackup["Backup Final Seguridad:<br/>Copia local + rsync/SSH"]
+        ShutdownPC["Apagar Nodo Principal"]
+
+        Cron15 ~~~ ShutdownPC
+    end
+
+    subgraph Auxiliar["4. Nodo Auxiliar ARM (24/7)"]
+        BackupRemoto["Almacenamiento Remoto<br/>(Copias vía rsync / SSH)"]
+    end
+
+    Jugadores <-->|"Túnel VPN"| ZeroTier
+    ZeroTier <-->|"Puertos filtrados"| MCServer
+
+    Dashboard -->|"Botón Iniciar"| Bot
+    Bot -->|"Paquete mágico"| WOL
+    WOL --> MCServer
+    MCServer -.->|"Estado"| Dashboard
+
+    MCServer --> Cron15
+    Cron15 -->|"rsync / SSH"| BackupRemoto
+
+    MCServer --> Idle5
+    Idle5 --> Wait5
+    Wait5 -->|"Se reactiva"| MCServer
+    Wait5 -->|"No se reactiva"| FinalBackup
+    FinalBackup -->|"rsync / SSH"| BackupRemoto
+    FinalBackup -->|"Éxito / Fallo"| Webhook
+    Webhook --> CanalNotif
+    FinalBackup --> ShutdownPC
+```
 
 ### Contexto y Problema
 
@@ -29,7 +80,50 @@ En lugar de encender o apagar el servidor manualmente, implementé un flujo aut�
 
 ## 2. Infraestructura Base y Red (`personal-lab`)
 
-![Arquitectura General del Homelab](docs/DiagramaHomelab.svg)
+```mermaid
+flowchart LR
+    subgraph Cliente["1. Acceso y Conectividad"]
+        Dispositivos["Dispositivos / Cliente<br/>(Navegador · App)"]
+        ZeroTier["ZeroTier<br/>(Red privada)"]
+    end
+
+    subgraph AlwaysOn["2. Nodo ARM (24/7)"]
+        AdGuard["AdGuard Home<br/>(Bloqueo + DNS rewrite)"]
+        Caddy["Caddy<br/>(Proxy inverso / HTTPS)"]
+        Apps["Servicios Personales<br/>(Vaultwarden · Vikunja · Homarr)"]
+        EdgeAgent["Portainer Edge Agent"]
+        ProxyARM["Docker Socket Proxy"]
+    end
+
+    subgraph MainWorkstation["3. Estación Principal (Laptop) x86_64"]
+        Portainer["Portainer<br/>(Gestión centralizada)"]
+        WireGuard["WireGuard<br/>(Túnel legacy nube)"]
+        ProxyPC["Docker Socket Proxy"]
+        LabWorkloads["Laboratorio Efímero<br/>(Pruebas locales)"]
+    end
+
+    subgraph Cloud["4. Puente en Nube"]
+        CloudVM["VM en Nube<br/>(Certificados / Contingencia)"]
+    end
+
+    Dispositivos <--> ZeroTier
+    Dispositivos -->|"Consultas DNS"| AdGuard
+    ZeroTier <--> AdGuard
+    AdGuard -->|"Resuelve destino"| Caddy
+    Caddy -->|"Enruta tráfico"| Apps
+
+    Dispositivos -.->|"HTTPS 80/443 (Contingencia)"| CloudVM
+    WireGuard <-->|"Túnel cifrado"| CloudVM
+    WireGuard -.->|"Certificados / Acceso"| Caddy
+
+    Apps -.->|"Estado contenedores"| ProxyARM
+    LabWorkloads -.->|"Estado contenedores"| ProxyPC
+
+    Portainer -->|"Gestión y stacks"| EdgeAgent
+    EdgeAgent --> ProxyARM
+    Portainer --> ProxyPC
+    ProxyPC -->|"Gestión local"| LabWorkloads
+```
 
 Este entorno reúne mi aprendizaje autodidacta en Linux, redes y contenedores junto con las bases de mi carrera, aplicado a un escenario doméstico real: operar servicios privados detrás del CG-NAT de un proveedor residencial sin abrir puertos en el router. En la etapa actual, los servicios esenciales y de red corren en un nodo ARM de bajo consumo con Armbian, mientras la base del homelab sigue madurando y las pruebas quedan separadas en mi estación principal para no afectar la estabilidad de lo que ya está en marcha.
 
@@ -52,8 +146,6 @@ Este entorno reúne mi aprendizaje autodidacta en Linux, redes y contenedores ju
 ├── docs/
 │   ├── DiagramaMinecraftServerDark.svg      # Flujo de arranque y apagado on-demand
 │   ├── DiagramaHomelab.svg                  # Topología general de red, VPN y servicios
-│   ├── DiagramaMinecraftServerMermaid.txt   # Código fuente Mermaid del diagrama on-demand
-│   ├── DiagramaHomelabMermaid.txt           # Código fuente Mermaid del diagrama general
 │   └── Diagramas homelab.excalidraw         # Archivo fuente editable en Excalidraw
 ├── minecraft-on-demand/                     # Compose del servidor de juegos y scripts de control
 └── personal-lab/                            # Stacks base, configuración de Caddy y plantillas .env
